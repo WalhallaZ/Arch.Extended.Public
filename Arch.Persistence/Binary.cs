@@ -201,19 +201,23 @@ public partial class ComponentTypeFormatter : IMessagePackFormatter<ComponentTyp
     public void Serialize(ref MessagePackWriter writer, ComponentType value, MessagePackSerializerOptions options)
     {
         // Write id
-        writer.WriteUInt32((uint)value.Id);
+        writer.WriteInt32(value.Id);
 
         // Write bytesize
-        writer.WriteUInt32((uint)value.ByteSize);
+        writer.WriteInt32(value.ByteSize);
+
+        // Write runtime type so deserialization can register missing component types.
+        MessagePackSerializer.Serialize(ref writer, value.Type, options);
     }
 
     /// <inheritdoc cref="IMessagePackFormatter{T}.Deserialize"/>
     public ComponentType Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
     {
-        var id = reader.ReadUInt32();
-        var bytesize = reader.ReadUInt32();
+        var id = reader.ReadInt32();
+        var bytesize = reader.ReadInt32();
+        var type = MessagePackSerializer.Deserialize<Type>(ref reader, options);
 
-        return new ComponentType((int)id, (int)bytesize);
+        return type is null ? new ComponentType(id, bytesize) : Component.GetComponentType(type);
     }
 }
 
@@ -265,10 +269,13 @@ public partial class EntitySlotFormatter : IMessagePackFormatter<EntityData>
     public void Serialize(ref MessagePackWriter writer, EntityData value, MessagePackSerializerOptions options)
     {
         // Write chunk index
-        writer.WriteUInt32((uint)value.Slot.ChunkIndex);
+        writer.WriteInt32(value.Slot.ChunkIndex);
 
         // Write entity index
-        writer.WriteUInt32((uint)value.Slot.Index);
+        writer.WriteInt32(value.Slot.Index);
+
+        // Write entity version
+        writer.WriteInt32(value.Version);
     }
 
     /// <inheritdoc cref="IMessagePackFormatter{T}.Deserialize"/>
@@ -276,10 +283,11 @@ public partial class EntitySlotFormatter : IMessagePackFormatter<EntityData>
     {
         
         // Read chunk index and entity index
-        var chunkIndex = reader.ReadUInt32();
-        var entityIndex = reader.ReadUInt32();
+        var chunkIndex = reader.ReadInt32();
+        var entityIndex = reader.ReadInt32();
+        var version = reader.ReadInt32();
 
-        return new EntityData(null!, new Slot((int)entityIndex, (int)chunkIndex), 0);
+        return new EntityData(null!, new Slot(entityIndex, chunkIndex), version);
     }
 }
 
@@ -372,7 +380,8 @@ public partial class ArchetypeFormatter : IMessagePackFormatter<Archetype>
         // Write type array
         MessagePackSerializer.Serialize(ref writer, types, options);
 
-        // Write lookup array
+        // Keep writing the source lookup array for payload compatibility. Component ids are process-local,
+        // so deserialization rebuilds and uses the lookup from the newly-created archetype instead.
         MessagePackSerializer.Serialize(ref writer, value.GetLookupArray(), options);
 
         // Write chunk size
@@ -395,8 +404,9 @@ public partial class ArchetypeFormatter : IMessagePackFormatter<Archetype>
         // Types
         var types = MessagePackSerializer.Deserialize<Signature>(ref reader, options);
 
-        // Archetype lookup array
-        var lookupArray = MessagePackSerializer.Deserialize<int[]>(ref reader, options);
+        // Consume the serialized lookup array for payload compatibility. It is intentionally not used:
+        // component ids can differ in the target process after component types are registered.
+        _ = MessagePackSerializer.Deserialize<int[]>(ref reader, options);
 
         // Archetype chunk size and list
         var chunkSize = reader.ReadUInt32();
@@ -411,7 +421,7 @@ public partial class ArchetypeFormatter : IMessagePackFormatter<Archetype>
         chunkFormatter!.World = World;
         chunkFormatter.Archetype = archetype;
         chunkFormatter.Signature = types;
-        chunkFormatter.LookupArray = lookupArray;
+        chunkFormatter.LookupArray = archetype.GetLookupArray();
 
         // Deserialise each chunk and put it into the archetype. 
         var entities = 0;

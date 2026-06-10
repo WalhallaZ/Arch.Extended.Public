@@ -302,6 +302,11 @@ public partial class ComponentTypeFormatter : IJsonFormatter<ComponentType>
         // Write bytesize
         writer.WritePropertyName("byteSize");
         writer.WriteUInt32((uint)value.ByteSize);
+        writer.WriteValueSeparator();
+
+        // Write runtime type so deserialization can register missing component types.
+        writer.WritePropertyName("type");
+        JsonSerializer.Serialize(ref writer, value.Type, formatterResolver);
 
         writer.WriteEndObject();
     }
@@ -319,9 +324,12 @@ public partial class ComponentTypeFormatter : IJsonFormatter<ComponentType>
         var bytesize = reader.ReadUInt32();
         reader.ReadIsValueSeparator();
 
+        reader.ReadPropertyName();
+        var type = JsonSerializer.Deserialize<Type>(ref reader, formatterResolver);
+
         reader.ReadIsEndObject();
 
-        return new ComponentType((int)id, (int)bytesize);
+        return type is null ? new ComponentType((int)id, (int)bytesize) : Component.GetComponentType(type);
     }
 }
 
@@ -412,6 +420,11 @@ public partial class EntitySlotFormatter : IJsonFormatter<EntityData>
         // Write entity index
         writer.WritePropertyName("index");
         writer.WriteUInt32((uint)value.Slot.Index);
+        writer.WriteValueSeparator();
+
+        // Write entity version
+        writer.WritePropertyName("version");
+        writer.WriteInt32(value.Version);
         
         writer.WriteEndObject();
     }
@@ -429,9 +442,14 @@ public partial class EntitySlotFormatter : IJsonFormatter<EntityData>
         // Read entity index
         reader.ReadPropertyName();
         var entityIndex = reader.ReadUInt32();
+        reader.ReadIsValueSeparator();
+
+        // Read entity version
+        reader.ReadPropertyName();
+        var version = reader.ReadInt32();
 
         reader.ReadIsEndObject();
-        return new EntityData(null!, new Slot((int)entityIndex, (int)chunkIndex), 0);
+        return new EntityData(null!, new Slot((int)entityIndex, (int)chunkIndex), version);
     }
 }
 
@@ -610,7 +628,8 @@ public partial class ArchetypeFormatter : IJsonFormatter<Archetype>
         JsonSerializer.Serialize(ref writer, types, formatterResolver);
         writer.WriteValueSeparator();
 
-        // Write lookup array
+        // Keep writing the source lookup array for payload compatibility. Component ids are process-local,
+        // so deserialization rebuilds and uses the lookup from the newly-created archetype instead.
         writer.WritePropertyName("lookup");
         JsonSerializer.Serialize(ref writer, value.GetLookupArray(), formatterResolver);
         writer.WriteValueSeparator();
@@ -652,9 +671,10 @@ public partial class ArchetypeFormatter : IJsonFormatter<Archetype>
         var types = JsonSerializer.Deserialize<Signature>(ref reader, formatterResolver);
         reader.ReadIsValueSeparator();
 
-        // Archetype lookup array
+        // Consume the serialized lookup array for payload compatibility. It is intentionally not used:
+        // component ids can differ in the target process after component types are registered.
         reader.ReadPropertyName();
-        var lookupArray = JsonSerializer.Deserialize<int[]>(ref reader, formatterResolver);
+        _ = JsonSerializer.Deserialize<int[]>(ref reader, formatterResolver);
         reader.ReadIsValueSeparator();
 
         // Archetype chunk size and list
@@ -672,7 +692,7 @@ public partial class ArchetypeFormatter : IJsonFormatter<Archetype>
         chunkFormatter!.World = World;
         chunkFormatter.Archetype = archetype;
         chunkFormatter.Signature = types;
-        chunkFormatter.LookupArray = lookupArray;
+        chunkFormatter.LookupArray = archetype.GetLookupArray();
 
         // Deserialise each chunk and put it into the archetype. 
         reader.ReadPropertyName();

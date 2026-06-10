@@ -25,6 +25,11 @@ public record struct MetaData
     public string Name;
 }
 
+public record struct RegistryOnlyComponent
+{
+    public int Value;
+}
+
 public class Tests
 {
 
@@ -83,8 +88,62 @@ public class Tests
             
             That(entity.Id, Is.EqualTo(newEntity.Id));
             That(entity.Version, Is.EqualTo(newEntity.Version));
+            That(newWorld.IsAlive(newEntity), Is.True);
             That(entity.Get<Transform>(), Is.EqualTo(newEntity.Get<Transform>()));
             That(entity.Get<MetaData>(), Is.EqualTo(newEntity.Get<MetaData>()));
+        }
+    }
+
+    [Test]
+    public void BinaryWorldSerializationKeepsEntitiesAliveAfterOriginalWorldIsDisposed()
+    {
+        var world = World.Create();
+        world.Create(new Transform { X = 1, Y = 2 }, new MetaData { Name = "first" });
+        world.Create(new Transform { X = 3, Y = 4 }, new MetaData { Name = "second" });
+
+        var bytes = _binarySerializer.Serialize(world);
+        World.Destroy(world);
+
+        var newWorld = _binarySerializer.Deserialize(bytes);
+        var entities = new Entity[newWorld.Size];
+        newWorld.GetEntities(new QueryDescription(), entities.AsSpan());
+
+        That(entities, Is.Not.Empty);
+        foreach (var entity in entities)
+        {
+            That(newWorld.IsAlive(entity), Is.True);
+            That(entity.IsAlive(), Is.True);
+        }
+    }
+
+    [Test]
+    public void BinaryWorldDeserializationRegistersMissingComponentTypes()
+    {
+        var componentType = Component.GetComponentType(typeof(RegistryOnlyComponent));
+        var world = World.Create();
+        world.Create(new RegistryOnlyComponent { Value = 42 });
+
+        var bytes = _binarySerializer.Serialize(world);
+
+        ComponentRegistry.Remove(typeof(RegistryOnlyComponent));
+        try
+        {
+            var newWorld = _binarySerializer.Deserialize(bytes);
+            var entities = new Entity[newWorld.Size];
+            newWorld.GetEntities(new QueryDescription(), entities.AsSpan());
+
+            That(entities, Has.Length.EqualTo(1));
+            That(newWorld.IsAlive(entities[0]), Is.True);
+            That(ComponentRegistry.Has(typeof(RegistryOnlyComponent)), Is.True);
+        }
+        finally
+        {
+            if (ComponentRegistry.Has(typeof(RegistryOnlyComponent)))
+            {
+                ComponentRegistry.Remove(typeof(RegistryOnlyComponent));
+            }
+
+            ComponentRegistry.Add(typeof(RegistryOnlyComponent), componentType);
         }
     }
 
@@ -141,8 +200,63 @@ public class Tests
             var newEntity = newEntities[index];
             
             That(entity.Id, Is.EqualTo(newEntity.Id));
+            That(entity.Version, Is.EqualTo(newEntity.Version));
+            That(newWorld.IsAlive(newEntity), Is.True);
             That(entity.Get<Transform>(), Is.EqualTo(newEntity.Get<Transform>()));
             That(entity.Get<MetaData>(), Is.EqualTo(newEntity.Get<MetaData>()));
+        }
+    }
+
+    [Test]
+    public void JsonWorldSerializationKeepsEntitiesAliveAfterOriginalWorldIsDisposed()
+    {
+        var world = World.Create();
+        world.Create(new Transform { X = 1, Y = 2 }, new MetaData { Name = "first" });
+        world.Create(new Transform { X = 3, Y = 4 }, new MetaData { Name = "second" });
+
+        var bytes = _jsonSerializer.Serialize(world);
+        World.Destroy(world);
+
+        var newWorld = _jsonSerializer.Deserialize(bytes);
+        var entities = new Entity[newWorld.Size];
+        newWorld.GetEntities(new QueryDescription(), entities.AsSpan());
+
+        That(entities, Is.Not.Empty);
+        foreach (var entity in entities)
+        {
+            That(newWorld.IsAlive(entity), Is.True);
+            That(entity.IsAlive(), Is.True);
+        }
+    }
+
+    [Test]
+    public void JsonWorldDeserializationRegistersMissingComponentTypes()
+    {
+        var componentType = Component.GetComponentType(typeof(RegistryOnlyComponent));
+        var world = World.Create();
+        world.Create(new RegistryOnlyComponent { Value = 42 });
+
+        var bytes = _jsonSerializer.Serialize(world);
+
+        ComponentRegistry.Remove(typeof(RegistryOnlyComponent));
+        try
+        {
+            var newWorld = _jsonSerializer.Deserialize(bytes);
+            var entities = new Entity[newWorld.Size];
+            newWorld.GetEntities(new QueryDescription(), entities.AsSpan());
+
+            That(entities, Has.Length.EqualTo(1));
+            That(newWorld.IsAlive(entities[0]), Is.True);
+            That(ComponentRegistry.Has(typeof(RegistryOnlyComponent)), Is.True);
+        }
+        finally
+        {
+            if (ComponentRegistry.Has(typeof(RegistryOnlyComponent)))
+            {
+                ComponentRegistry.Remove(typeof(RegistryOnlyComponent));
+            }
+
+            ComponentRegistry.Add(typeof(RegistryOnlyComponent), componentType);
         }
     }
     
